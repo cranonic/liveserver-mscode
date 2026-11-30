@@ -1,0 +1,358 @@
+{
+  "mono-live-server.enable": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Enable Mono Live Server",
+    "description": "Controls whether the Mono Live Server extension is active.",
+    "markdownDescription": "Controls whether **Mono Live Server** is active in the current workspace. When disabled, all commands, status bar items, and the preview tab are hidden.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server"]
+  },
+  "mono-live-server.showStatusBarItem": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Show Status Bar Item",
+    "description": "Show the 'Go Live' / port indicator in the status bar.",
+    "markdownDescription": "When enabled, a **Go Live** button appears in the status bar while an HTML file is focused, and switches to a **Port: xxxx** indicator once the server is running.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server"]
+  },
+  "mono-live-server.donotShowInfoMsg": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Suppress Info Notifications",
+    "description": "Hide informational toasts such as 'Live Server running on port xxxx'.",
+    "markdownDescription": "Suppresses informational notifications (server started / stopped). Errors and warnings are still shown.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server"]
+  },
+  "mono-live-server.confirmBeforeStop": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Confirm Before Stopping Server",
+    "description": "Ask for confirmation before stopping a running server.",
+    "markdownDescription": "When enabled, stopping the server (via status bar, command palette, or preview tab) will prompt for confirmation first.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server"]
+  },
+  "mono-live-server.port": {
+    "type": "number",
+    "defaultValue": 3000,
+    "minimum": 0,
+    "maximum": 65535,
+    "title": "Port",
+    "description": "Port for the local dev server. Set to 0 to pick a random free port.",
+    "markdownDescription": "Port used to launch the background dev server. Set to `0` for a random free port (mirrors `liveServer.settings.port`).",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.host": {
+    "type": "string",
+    "defaultValue": "127.0.0.1",
+    "title": "Host / Bind Address",
+    "pattern": "^[a-zA-Z0-9.\\-]+$",
+    "patternErrorMessage": "Enter a valid hostname or IP address (e.g. 127.0.0.1, localhost, 0.0.0.0).",
+    "description": "Address the server binds to.",
+    "markdownDescription": "Address the server binds to. Use `127.0.0.1` (default) or `localhost` for local-only access, or `0.0.0.0` to allow other devices on your network to connect.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.useLocalIp": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Prefer Local Network IP",
+    "description": "Show/open your machine's LAN IP instead of localhost, for testing on phones/tablets.",
+    "markdownDescription": "When enabled, the preview URL and 'Copy URL' action use your machine's LAN IP (e.g. `192.168.x.x`) instead of `localhost`, so other devices on the same Wi-Fi can load the page.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.https": {
+    "type": "object",
+    "defaultValue": { "enable": false, "cert": "", "key": "", "passphrase": "" },
+    "title": "HTTPS",
+    "description": "Serve over HTTPS using a local certificate.",
+    "markdownDescription": "Enable HTTPS for the dev server.\n```json\n\"mono-live-server.https\": {\n  \"enable\": false,\n  \"cert\": \"/path/to/server.cert\",\n  \"key\": \"/path/to/server.key\",\n  \"passphrase\": \"\"\n}\n```",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.cors": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Enable CORS",
+    "description": "Send permissive Access-Control-Allow-* headers on every response.",
+    "markdownDescription": "Enables `Access-Control-Allow-Origin: *` (and related headers) on all responses. Prefer `mono-live-server.headers` for scoped rules where possible.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.headers": {
+    "type": "object",
+    "defaultValue": {},
+    "title": "Custom Response Headers",
+    "description": "Extra headers to send with every response.",
+    "markdownDescription": "Additional headers merged into every server response, e.g.:\n```json\n{ \"X-Powered-By\": \"Mono Live Server\" }\n```",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.proxy": {
+    "type": "object",
+    "defaultValue": { "enable": false, "baseUri": "/api", "proxyUri": "" },
+    "title": "API Proxy",
+    "description": "Forward requests under baseUri to another server (e.g. a real backend).",
+    "markdownDescription": "Forwards any request whose path starts with `baseUri` to `proxyUri` instead of serving a static file — handy for hitting a real API while previewing static pages.\n```json\n\"mono-live-server.proxy\": {\n  \"enable\": false,\n  \"baseUri\": \"/api\",\n  \"proxyUri\": \"http://localhost:8000\"\n}\n```",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "network"]
+  },
+  "mono-live-server.root": {
+    "type": "string",
+    "defaultValue": "",
+    "title": "Workspace Root Directory",
+    "description": "Serve from a sub-directory relative to the workspace root (e.g. /public, /dist).",
+    "markdownDescription": "Mounts the server inside a specific sub-folder (e.g. `/public` or `/dist`) instead of the project root. Leave empty to serve from the current file's folder.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.defaultPage": {
+    "type": "string",
+    "defaultValue": "",
+    "title": "Default Target Page",
+    "description": "Hardcode a page to always open (e.g. index.html).",
+    "markdownDescription": "**Smart Detection:** if left empty, previewing an `.html` file opens that exact file, and previewing a `.js`/`.css` file falls back to `index.html`. Set this to force a specific entry file every time (useful for SPAs).",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.spaFallback": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Single Page App Fallback",
+    "description": "Serve the default page for any unmatched route instead of a 404.",
+    "markdownDescription": "When a requested path has no matching file on disk, serve `mono-live-server.defaultPage` (or `index.html`) instead of a 404 — needed for client-side-routed SPAs.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.mount": {
+    "type": "array",
+    "defaultValue": [],
+    "title": "Mount Additional Folders",
+    "description": "Mount extra folders at custom routes.",
+    "markdownDescription": "Mounts extra directories at custom routes, e.g.:\n```json\n[[\"/vendor\", \"/node_modules\"], [\"/assets\", \"/shared-assets\"]]\n```",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.ignoreFiles": {
+    "type": "array",
+    "defaultValue": [".mono/**", "node_modules/**", "**/*.scss", "**/*.sass"],
+    "title": "Ignore Patterns",
+    "description": "Glob patterns excluded from triggering a reload.",
+    "markdownDescription": "Files matching any of these glob patterns will **not** trigger a hot reload when saved (mirrors `liveServer.settings.ignoreFiles`). Supports `*`, `**`, and `?`.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.watchExtensions": {
+    "type": "array",
+    "defaultValue": ["html", "htm", "css", "js", "mjs", "json", "svg", "png", "jpg", "jpeg", "gif", "webp"],
+    "title": "Watched Extensions",
+    "description": "Only files with these extensions trigger a reload.",
+    "markdownDescription": "Only saved files whose extension appears in this list can trigger a reload.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.multiRootWorkspaceName": {
+    "type": "string",
+    "defaultValue": "",
+    "title": "Multi-root Workspace Name",
+    "description": "Which workspace folder to serve from, in a multi-root workspace.",
+    "markdownDescription": "In a multi-root workspace, pins which root folder the server is started from. Leave empty to be prompted, or to auto-pick the first root.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "files"]
+  },
+  "mono-live-server.autoRefresh": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Auto Refresh (Hot Reload)",
+    "description": "Automatically reload the preview when a watched file is saved.",
+    "markdownDescription": "Automatically reloads the **Preview Tab** (and/or external browser) whenever a watched file is saved. Turn off to refresh manually with the ⟳ button.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "behavior"]
+  },
+  "mono-live-server.fullReload": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Always Full Reload",
+    "description": "Force a full page reload on every save, instead of CSS-only injection.",
+    "markdownDescription": "By default, saving a **CSS** file hot-swaps stylesheets in place (no page reload); saving anything else does a full reload. Enable this to always force a full reload (mirrors `liveServer.settings.fullReload`).",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "behavior"]
+  },
+  "mono-live-server.reloadDelay": {
+    "type": "number",
+    "defaultValue": 100,
+    "minimum": 0,
+    "maximum": 5000,
+    "title": "Reload Delay (ms)",
+    "description": "Debounce delay before reloading, in milliseconds.",
+    "markdownDescription": "Delay in **milliseconds** before a reload/CSS-injection fires after a save (mirrors `liveServer.settings.wait`).",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "behavior"]
+  },
+  "mono-live-server.donotVerifyTags": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Skip HTML Tag Verification",
+    "description": "Do not warn when <html>/<head>/<body> tags are missing.",
+    "markdownDescription": "Turns off the warning shown when a previewed HTML file is missing `<head>` or `<body>` tags.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "behavior"]
+  },
+  "mono-live-server.previewTarget": {
+    "type": "select",
+    "defaultValue": "internal-tab",
+    "title": "Open Preview In",
+    "description": "Where 'Go Live' / 'Live Preview' opens the page.",
+    "markdownDescription": "Controls whether **Go Live** opens the built-in preview tab, an external browser, or both.",
+    "options": [
+      { "value": "internal-tab", "label": "Internal Preview Tab", "description": "Open inside Mono in a preview tab." },
+      { "value": "external-browser", "label": "External Browser", "description": "Open in your system/custom browser." },
+      { "value": "both", "label": "Both", "description": "Open an internal tab and an external browser window." }
+    ],
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "browser"]
+  },
+  "mono-live-server.customBrowser": {
+    "type": "select",
+    "defaultValue": "system-default",
+    "title": "External Browser",
+    "description": "Which browser to launch for 'external-browser'/'both' preview targets.",
+    "markdownDescription": "Browser used when `mono-live-server.previewTarget` is `external-browser` or `both`.",
+    "options": [
+      { "value": "system-default", "label": "System Default" },
+      { "value": "chrome", "label": "Google Chrome" },
+      { "value": "chrome-incognito", "label": "Google Chrome (Incognito)" },
+      { "value": "firefox", "label": "Firefox" },
+      { "value": "firefox-private", "label": "Firefox (Private)" },
+      { "value": "microsoft-edge", "label": "Microsoft Edge" }
+    ],
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "browser"]
+  },
+  "mono-live-server.advanceCustomBrowserCmdLine": {
+    "type": "string",
+    "defaultValue": "",
+    "title": "Advanced Browser Command Line",
+    "description": "Full command line for a custom browser binary; overrides 'External Browser'.",
+    "markdownDescription": "Full command line to launch any browser, e.g. `chrome --incognito --remote-debugging-port=9222`. Overrides `mono-live-server.customBrowser` when set.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "browser"]
+  },
+  "mono-live-server.noBrowser": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Do Not Auto-Open Anything",
+    "description": "Start the server without opening a preview tab or browser.",
+    "markdownDescription": "When enabled, `Go Live` only starts the server — nothing opens automatically.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "browser"]
+  },
+  "mono-live-server.showAddressBar": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Show Address Bar",
+    "description": "Show an editable URL bar in the preview tab.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.showToolbar": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Show Toolbar",
+    "description": "Show the action-button toolbar in the preview tab.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.defaultDevice": {
+    "type": "select",
+    "defaultValue": "desktop",
+    "title": "Default Device Emulation",
+    "description": "Default responsive preview width when a preview tab opens.",
+    "options": [
+      { "value": "desktop", "label": "Desktop", "description": "Full width." },
+      { "value": "tablet", "label": "Tablet", "description": "768px wide." },
+      { "value": "mobile", "label": "Mobile", "description": "375px wide." }
+    ],
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.defaultZoom": {
+    "type": "number",
+    "defaultValue": 100,
+    "minimum": 25,
+    "maximum": 200,
+    "title": "Default Zoom (%)",
+    "description": "Default zoom level of the preview iframe.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.darkModeEmulation": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Emulate Dark Mode by Default",
+    "description": "Preview pages as if the OS is in dark mode.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.consoleForwarding": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Forward Page Console to Preview Panel",
+    "description": "Show console.log/warn/error from the previewed page inside the preview tab.",
+    "markdownDescription": "Injects a small script into served HTML pages that forwards `console.log/warn/error/info` calls to the preview tab's console drawer.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "preview"]
+  },
+  "mono-live-server.logLevel": {
+    "type": "select",
+    "defaultValue": "info",
+    "title": "Output Log Level",
+    "description": "Verbosity of logs sent to the Output channel.",
+    "options": [
+      { "value": "debug", "label": "Debug (Verbose)", "description": "Log every request." },
+      { "value": "info", "label": "Info (Standard)", "description": "Log start/stop/install events only." },
+      { "value": "error", "label": "Error Only", "description": "Only log crashes." }
+    ],
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "advanced"]
+  },
+  "mono-live-server.liteServerMode": {
+    "type": "boolean",
+    "defaultValue": false,
+    "title": "Lite Server Mode",
+    "description": "Use plain python -m http.server (fastest, most compatible; disables CORS/headers/proxy/HTTPS/SPA fallback/console forwarding).",
+    "markdownDescription": "Falls back to plain `python3 -m http.server` instead of the feature-rich injected server. Fastest & most compatible, but disables **CORS, custom headers, HTTPS, proxy, SPA fallback, and console forwarding**.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "advanced"]
+  },
+  "mono-live-server.keepAliveOnTabClose": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Keep Server Running After Tab Close",
+    "description": "Keep the background server alive when the preview tab is closed.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "advanced"]
+  },
+  "mono-live-server.autoRestartOnCrash": {
+    "type": "boolean",
+    "defaultValue": true,
+    "title": "Auto-restart on Crash",
+    "description": "Automatically restart the server if it exits unexpectedly.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "advanced"]
+  },
+  "mono-live-server.pythonPath": {
+    "type": "string",
+    "defaultValue": "python3",
+    "title": "Python Executable Path",
+    "description": "Executable used to run the local dev server.",
+    "markdownDescription": "Path or command used to invoke Python, e.g. `python3`, `python`, or `/usr/bin/python3.11`.",
+    "scope": "workspace",
+    "tags": ["extension", "mono-live-server", "advanced"]
+  }
+}

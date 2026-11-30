@@ -1,0 +1,59 @@
+{
+  "id": "mono-live-server",
+  "name": "Live Server",
+  "version": "1.0.2",
+  "description": "Launch a local development server via the integrated terminal.",
+  "source": "src/main.jsx",
+  "main": "dist/main.js",
+  "icon": "assets/icon.png",
+  "iconLetter": "M",
+  "tags": [],
+  "category": "Other",
+  "activates": [
+    "*",
+    "onCommand:live-server.preview",
+    "onCommand:live-server.start",
+    "onCommand:live-server.stop"
+  ],
+  "readme": "README.md",
+  "changelog": "CHANGELOG.md",
+  "license": "LICENSE.txt",
+
+  "contributes": {
+    "commands": [
+      {
+        "id": "live-server.start",
+        "title": "Live Server: Start",
+        "icon": "play"
+      },
+      {
+        "id": "live-server.stop",
+        "title": "Live Server: Stop",
+        "icon": "stop"
+      },
+      {
+        "id": "live-server.preview",
+        "title": "Live Server: Preview",
+        "icon": "browser"
+      }
+    ],
+
+    "menus": {
+      "editor/title/context": [
+        {
+          "command": "live-server.start",
+          "label": "Start Live Server",
+          "icon": "play",
+          "order": 1
+        },
+        {
+          "command": "live-server.stop",
+          "label": "Stop Live Server",
+          "icon": "stop",
+          "order": 2
+        }
+      ]
+    },
+    "configuration": "./config/settings.json"
+  }
+}

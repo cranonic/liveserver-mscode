@@ -1,0 +1,295 @@
+// src/server/pythonEngine.js
+import { tasks } from '@mscode/api';
+import { jsonToPyLiteral } from '../utils/helpers.js';
+
+const PYTHON_SERVER_TEMPLATE = `import http.server
+import socketserver
+import ssl
+import os
+import sys
+import urllib.request
+import urllib.error
+from http import HTTPStatus
+
+HOST = "__HOST__"
+PORT = __PORT__
+CORS_ENABLED = __CORS__
+CUSTOM_HEADERS = __HEADERS__
+PROXY_ENABLED = __PROXY_ENABLED__
+PROXY_BASE = "__PROXY_BASE__"
+PROXY_TARGET = "__PROXY_TARGET__"
+SPA_FALLBACK = "__SPA_FALLBACK__"
+HTTPS_ENABLED = __HTTPS_ENABLED__
+CERT_PATH = r"""__CERT_PATH__"""
+KEY_PATH = r"""__KEY_PATH__"""
+KEY_PASSPHRASE = __KEY_PASSPHRASE__
+
+INJECT_SNIPPET = """
+<script>
+(function () {
+  // 1. Visual Proof of Injection (Left Side: Fade out Broadcast Icon)
+  var initMsg = document.createElement('div');
+  initMsg.innerHTML = '<svg viewBox="0 0 300 300"><path fill="#FFC1DD" d="M58.733,64.566L41.763,47.596C14.832,74.526,0,110.333,0,148.419s14.832,73.893,41.763,100.823l16.971-16.971 C36.335,209.874,24,180.095,24,148.419S36.335,86.964,58.733,64.566z"/><path fill="#FF7EB8" d="M82.137,81.969c-17.75,17.748-27.525,41.348-27.525,66.45s9.775,48.702,27.525,66.45l16.971-16.971 c-13.218-13.216-20.496-30.788-20.496-49.479s7.278-36.264,20.496-49.48L82.137,81.969z"/><path fill="#FFC1DD" d="M255.075,47.596l-16.971,16.971c22.399,22.397,34.733,52.177,34.733,83.853s-12.335,61.455-34.733,83.852l16.971,16.971 c26.931-26.931,41.763-62.737,41.763-100.823S282.006,74.526,255.075,47.596z"/><path fill="#FF7EB8" d="M214.701,81.969L197.73,98.939c13.218,13.216,20.496,30.788,20.496,49.48s-7.278,36.264-20.496,49.479l16.971,16.971 c17.75-17.748,27.525-41.348,27.525-66.45S232.451,99.717,214.701,81.969z"/><circle cx="148.586" cy="148.419" r="17" fill="#FF2D7A"/></svg>';
+  initMsg.style.cssText = 'position:fixed;top:10px;left:15px;background:#1e1e1e00;padding:8px;border-radius:50%;z-index:2147483647;transition:opacity 0.6s ease;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+  document.body.appendChild(initMsg);
+  setTimeout(function(){ initMsg.style.opacity='0'; setTimeout(function(){ initMsg.remove(); }, 600); }, 2000);
+
+  // 2. Message Listener for DevTool
+  window.addEventListener('message', function (ev) {
+    if (!ev.data || ev.data.source !== 'mono-live-server') return;
+    if (ev.data.type === 'reload') { location.reload(); return; }
+    if (ev.data.type === 'toggleDevtool') {
+      var state = ev.data.state;
+      if (state) {
+        if (!window._sugerLoaded) {
+          var t = document.createElement('div');
+          t.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>';
+          t.style.cssText = 'position:fixed;top:10px;right:15px;background:#007acc00;padding:8px;border-radius:50%;z-index:2147483647;;transition:all 0.4s cubic-bezier(0.18, 0.89, 0.32, 1.28);transform:translateY(-30px);opacity:0;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+          document.body.appendChild(t);
+          setTimeout(function(){ 
+            t.style.transform = 'translateY(0)'; 
+            t.style.opacity = '1'; 
+          }, 10);
+          
+          var s = document.createElement('script');
+          s.src = 'https://suger-cdn.vercel.app/suger-dev.min.js';
+          s.onload = function() { 
+            // Turn Green with Checkmark (Ready)
+            t.style.background = '#3fb95000';
+            t.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"></path></svg>';
+            
+            // Slide back up after 1.5 seconds
+            setTimeout(function(){ 
+                t.style.transform = 'translateY(-30px)'; 
+                t.style.opacity = '0'; 
+                setTimeout(function(){ t.remove(); }, 400); 
+            }, 1500);
+            
+            window._sugerLoaded = true;
+            if (typeof suger !== 'undefined') suger.init(); 
+          };
+          s.onerror = function() {
+            // Turn Red with X mark (Failed)
+            t.style.background = '#f85149'; 
+            t.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            setTimeout(function(){ 
+                t.style.transform = 'translateY(-30px)'; 
+                t.style.opacity = '0'; 
+                setTimeout(function(){ t.remove(); }, 400); 
+            }, 2000); 
+          };
+          document.head.appendChild(s);
+        } else {
+          // If already downloaded, just call init() again to show it
+          if (typeof suger !== 'undefined' && suger.init) suger.init();
+        }
+      } else {
+        // Hide DevTool
+        if (typeof suger !== 'undefined' && suger.hide) suger.hide();
+      }
+      return;
+    }
+
+    if (ev.data.type === 'refreshcss') {
+      var links = document.querySelectorAll('link[rel="stylesheet"]');
+      links.forEach(function (link) {
+        var url = new URL(link.href, location.href);
+        url.searchParams.set('_mono_cb', Date.now());
+        link.href = url.toString();
+      });
+    }
+  });
+
+  // 3. Console Forwarding
+  if (window.parent && window.parent !== window) {
+    ['log', 'warn', 'error', 'info'].forEach(function (level) {
+      var original = console[level];
+      console[level] = function () {
+        try { window.parent.postMessage({ source: 'mono-live-server', type: 'console', level: level, args: Array.prototype.slice.call(arguments).map(String) }, '*'); } catch (e) {}
+        original.apply(console, arguments);
+      };
+    });
+  }
+})();
+</script>
+"""
+
+class MonoLiveServerHandler(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        if CORS_ENABLED:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+        for key, value in CUSTOM_HEADERS.items():
+            self.send_header(str(key), str(value))
+        super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.end_headers()
+
+    def do_GET(self):
+        if PROXY_ENABLED and self.path.startswith(PROXY_BASE):
+            return self._proxy_request("GET")
+
+        clean_path = self.path.split("?")[0]
+        fs_path = self.translate_path(clean_path)
+
+        if SPA_FALLBACK and not os.path.exists(fs_path):
+            clean_path = "/" + SPA_FALLBACK.lstrip("/")
+            fs_path = self.translate_path(clean_path)
+
+        if os.path.isdir(fs_path):
+            index_path = os.path.join(fs_path, "index.html")
+            if os.path.isfile(index_path):
+                fs_path = index_path
+
+        if fs_path.lower().endswith((".html", ".htm")) and os.path.isfile(fs_path):
+            return self._serve_html(fs_path)
+
+        return super().do_GET()
+
+    def _serve_html(self, fs_path):
+        try:
+            with open(fs_path, "rb") as f:
+                content = f.read()
+        except OSError:
+            self.send_error(HTTPStatus.NOT_FOUND, "File not found")
+            return
+
+        inject_bytes = INJECT_SNIPPET.encode("utf-8")
+        
+        idx = content.lower().rfind(b"</body>")
+        if idx != -1:
+            content = content[:idx] + inject_bytes + content[idx:]
+        else:
+            content += inject_bytes
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def _proxy_request(self, method):
+        target = PROXY_TARGET.rstrip("/") + self.path[len(PROXY_BASE):]
+        try:
+            req = urllib.request.Request(target, method=method)
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                self.send_response(resp.status)
+                for k, v in resp.getheaders():
+                    if k.lower() not in ("transfer-encoding", "connection"):
+                        self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(resp.read())
+        except urllib.error.URLError as e:
+            self.send_response(HTTPStatus.BAD_GATEWAY)
+            self.end_headers()
+            self.wfile.write(("Proxy error: %s" % e).encode())
+
+    def log_message(self, fmt, *args):
+        sys.stdout.write("%s - %s\\n" % (self.address_string(), fmt % args))
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+httpd = ThreadingHTTPServer((HOST, PORT), MonoLiveServerHandler)
+
+if HTTPS_ENABLED:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certfile=CERT_PATH, keyfile=(KEY_PATH or None), password=KEY_PASSPHRASE)
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+
+scheme = "https" if HTTPS_ENABLED else "http"
+print("[mono-live-server] Serving on %s://%s:%s/" % (scheme, HOST, PORT), flush=True)
+
+try:
+    httpd.serve_forever()
+except KeyboardInterrupt:
+    httpd.server_close()
+`;
+
+export function buildServerScript({ host, port, cors, headers, proxy, https, spaFallbackFile }) {
+    return PYTHON_SERVER_TEMPLATE.replace('__HOST__', host)
+        .replace('__PORT__', String(port))
+        .replace('__CORS__', cors ? 'True' : 'False')
+        .replace('__HEADERS__', jsonToPyLiteral(headers || {}))
+        .replace('__PROXY_ENABLED__', proxy && proxy.enable ? 'True' : 'False')
+        .replace('__PROXY_BASE__', (proxy && proxy.baseUri) || '/api')
+        .replace('__PROXY_TARGET__', (proxy && proxy.proxyUri) || '')
+        .replace('__SPA_FALLBACK__', spaFallbackFile || '')
+        .replace('__HTTPS_ENABLED__', https && https.enable ? 'True' : 'False')
+        .replace('__CERT_PATH__', (https && https.cert) || '')
+        .replace('__KEY_PATH__', (https && https.key) || '')
+        .replace('__KEY_PASSPHRASE__', https && https.passphrase ? JSON.stringify(https.passphrase) : 'None');
+}
+
+/**
+ * Resolve a writable temp dir that works on:
+ *  - Android native (TMPDIR / $PREFIX/tmp — /tmp often missing or not writable)
+ *  - Alpine proot (/tmp exists)
+ */
+function shellResolveScriptDir() {
+    return (
+        'SCRIPT_DIR=""; ' +
+        'for _d in "${TMPDIR}" "${PREFIX}/tmp" "${HOME}/../tmp" "/data/user/0/com.editor.mscode/files/tmp" "/tmp"; do ' +
+        '  [ -n "$_d" ] || continue; ' +
+        '  mkdir -p "$_d/.mono-live-server" 2>/dev/null || continue; ' +
+        '  if [ -w "$_d/.mono-live-server" ]; then SCRIPT_DIR="$_d/.mono-live-server"; break; fi; ' +
+        'done; ' +
+        'if [ -z "$SCRIPT_DIR" ]; then ' +
+        '  SCRIPT_DIR="${HOME}/.mono-live-server"; mkdir -p "$SCRIPT_DIR" || exit 2; ' +
+        'fi'
+    );
+}
+
+/**
+ * Write server script + start it in ONE shell so native/proot share the same paths.
+ * @param {string} cwd - document root
+ * @param {number} port
+ * @param {string} source - full python source
+ * @param {{ append: (s: string) => void }} outputChannel
+ * @param {string} [pythonPath='python3']
+ */
+export async function writeAndRunServerScript(cwd, port, source, outputChannel, pythonPath = 'python3') {
+    const py = (pythonPath && String(pythonPath).trim()) || 'python3';
+    const safeCwd = String(cwd || '.').replace(/'/g, "'\\''");
+    const b64 = globalThis.btoa(unescape(encodeURIComponent(source)));
+
+    // Single shell: resolve writable dir → write script → verify → cd + run
+    // Avoids /tmp missing on Android and race between separate write/run tasks.
+    const cmd =
+        `${shellResolveScriptDir()}; ` +
+        `SCRIPT_PATH="$SCRIPT_DIR/server-${port}.py"; ` +
+        `echo "[mono-live-server] script → $SCRIPT_PATH"; ` +
+        `${py} -c "import base64; open('$SCRIPT_PATH','wb').write(base64.b64decode('${b64}'))" || { ` +
+        `  echo "[mono-live-server] ERROR: failed to write server script" >&2; exit 2; }; ` +
+        `if [ ! -f "$SCRIPT_PATH" ]; then echo "[mono-live-server] ERROR: script missing after write: $SCRIPT_PATH" >&2; exit 2; fi; ` +
+        `cd '${safeCwd}' || { echo "[mono-live-server] ERROR: cannot cd to '${safeCwd}'" >&2; exit 2; }; ` +
+        `exec ${py} "$SCRIPT_PATH"`;
+
+    return tasks.execute(cmd, '', (data) => outputChannel.append(data), false);
+}
+
+/**
+ * Install python if missing — works for both pkg (native) and apk (proot Alpine).
+ */
+export async function ensurePython(pythonPath, outputChannel) {
+    const py = (pythonPath && String(pythonPath).trim()) || 'python3';
+    const check = await tasks.execute(`${py} --version`, '', () => {}, false).result;
+    if (check && check.exitCode === 0) return true;
+
+    outputChannel.appendLine('[System] Python missing — trying package managers…');
+
+    // Prefer pkg (native Termux-style), then apk (Alpine proot)
+    const installCmd =
+        'if command -v pkg >/dev/null 2>&1; then pkg install python; ' +
+        'elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; ' +
+        'else echo "No pkg/apk found"; exit 1; fi';
+
+    const install = await tasks.execute(installCmd, '', (data) => outputChannel.append(data), false).result;
+    if (!install || install.exitCode !== 0) return false;
+
+    const recheck = await tasks.execute(`${py} --version`, '', () => {}, false).result;
+    return !!(recheck && recheck.exitCode === 0);
+}
