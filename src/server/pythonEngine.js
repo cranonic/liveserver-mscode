@@ -251,45 +251,120 @@ function shellResolveScriptDir() {
  * @param {{ append: (s: string) => void }} outputChannel
  * @param {string} [pythonPath='python3']
  */
-export async function writeAndRunServerScript(cwd, port, source, outputChannel, pythonPath = 'python3') {
+function shellResolvePython(pythonPath = 'python3') {
     const py = (pythonPath && String(pythonPath).trim()) || 'python3';
+    const safePy = py.replace(/'/g, "'\\''");
+    return (
+        `PY_BIN=""; ` +
+        `for _p in '${safePy}' python3 python /usr/bin/python3 /usr/bin/python; do ` +
+        `  if command -v "$_p" >/dev/null 2>&1; then PY_BIN="$(command -v "$_p")"; break; ` +
+        `  elif [ -x "$_p" ]; then PY_BIN="$_p"; break; fi; ` +
+        `done`
+    );
+}
+
+/**
+ * Write server script + start it in ONE shell so native/proot share the same paths.
+ * @param {string} cwd - document root
+ * @param {number} port
+ * @param {string} source - full python source
+ * @param {{ append: (s: string) => void }} outputChannel
+ * @param {string} [pythonPath='python3']
+ * @param {'proot' | 'native'} [backend='proot']
+ * @param {() => void} [onReady]
+ */
+export async function writeAndRunServerScript(
+    cwd,
+    port,
+    source,
+    outputChannel,
+    pythonPath = 'python3',
+    backend = 'proot',
+    onReady,
+) {
     const safeCwd = String(cwd || '.').replace(/'/g, "'\\''");
     const b64 = globalThis.btoa(unescape(encodeURIComponent(source)));
 
-    // Single shell: resolve writable dir → write script → verify → cd + run
-    // Avoids /tmp missing on Android and race between separate write/run tasks.
     const cmd =
         `${shellResolveScriptDir()}; ` +
+        `${shellResolvePython(pythonPath)}; ` +
+        `if [ -z "$PY_BIN" ]; then echo "[mono-live-server] ERROR: Python not found" >&2; exit 127; fi; ` +
         `SCRIPT_PATH="$SCRIPT_DIR/server-${port}.py"; ` +
+        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
         `echo "[mono-live-server] script → $SCRIPT_PATH"; ` +
-        `${py} -c "import base64; open('$SCRIPT_PATH','wb').write(base64.b64decode('${b64}'))" || { ` +
+        `"$PY_BIN" -c "import base64; open('$SCRIPT_PATH','wb').write(base64.b64decode('${b64}'))" || { ` +
         `  echo "[mono-live-server] ERROR: failed to write server script" >&2; exit 2; }; ` +
         `if [ ! -f "$SCRIPT_PATH" ]; then echo "[mono-live-server] ERROR: script missing after write: $SCRIPT_PATH" >&2; exit 2; fi; ` +
         `cd '${safeCwd}' || { echo "[mono-live-server] ERROR: cannot cd to '${safeCwd}'" >&2; exit 2; }; ` +
-        `exec ${py} "$SCRIPT_PATH"`;
+        `echo $$ > "$PID_FILE"; ` +
+        `exec "$PY_BIN" "$SCRIPT_PATH"`;
 
-    return tasks.execute(cmd, '', (data) => outputChannel.append(data), false);
+    let readyNotified = false;
+    return tasks.execute(
+        cmd,
+        cwd || '/',
+        (data) => {
+            outputChannel.append(data);
+            if (!readyNotified && typeof onReady === 'function' && String(data).includes('[mono-live-server] Serving on')) {
+                readyNotified = true;
+                onReady();
+            }
+        },
+        false,
+        backend,
+    );
+}
+
+export function buildLiteServerCommand(cwd, host, port, pythonPath = 'python3') {
+    const safeCwd = String(cwd || '.').replace(/'/g, "'\\''");
+    return (
+        `${shellResolveScriptDir()}; ` +
+        `${shellResolvePython(pythonPath)}; ` +
+        `if [ -z "$PY_BIN" ]; then echo "[mono-live-server] ERROR: Python not found" >&2; exit 127; fi; ` +
+        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
+        `cd '${safeCwd}' || { echo "[mono-live-server] ERROR: cannot cd to '${safeCwd}'" >&2; exit 2; }; ` +
+        `echo $$ > "$PID_FILE"; ` +
+        `exec "$PY_BIN" -m http.server ${port} --bind ${host}`
+    );
+}
+
+export async function stopLiveServerByPid(port, backend = 'proot') {
+    const cmd =
+        `${shellResolveScriptDir()}; ` +
+        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
+        `if [ -f "$PID_FILE" ]; then ` +
+        `  PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null)"; ` +
+        `  if [ -n "$PID" ] && [ "$PID" -gt 1 ] && [ "$PID" -ne "$$" ]; then ` +
+        `    kill "$PID" 2>/dev/null || true; ` +
+        `    i=0; while [ "$i" -lt 8 ] && kill -0 "$PID" 2>/dev/null; do sleep 0.15; i=$((i + 1)); done; ` +
+        `    kill -9 "$PID" 2>/dev/null || true; ` +
+        `  fi; ` +
+        `  rm -f "$PID_FILE"; ` +
+        `fi`;
+    try {
+        await tasks.execute(cmd, '/', () => {}, false, backend).result;
+    } catch { /* ignore */ }
 }
 
 /**
  * Install python if missing — works for both pkg (native) and apk (proot Alpine).
  */
-export async function ensurePython(pythonPath, outputChannel) {
-    const py = (pythonPath && String(pythonPath).trim()) || 'python3';
-    const check = await tasks.execute(`${py} --version`, '', () => {}, false).result;
+export async function ensurePython(pythonPath, outputChannel, backend = 'proot') {
+    const checkCmd = `${shellResolvePython(pythonPath)}; test -n "$PY_BIN" && "$PY_BIN" --version`;
+    const check = await tasks.execute(checkCmd, '/', () => {}, false, backend).result;
     if (check && check.exitCode === 0) return true;
 
     outputChannel.appendLine('[System] Python missing — trying package managers…');
 
-    // Prefer pkg (native Termux-style), then apk (Alpine proot)
     const installCmd =
-        'if command -v pkg >/dev/null 2>&1; then pkg install python; ' +
-        'elif command -v apk >/dev/null 2>&1; then apk add --no-cache python3; ' +
-        'else echo "No pkg/apk found"; exit 1; fi';
+        'if command -v apk >/dev/null 2>&1; then apk update >/dev/null 2>&1 || true; apk add --no-cache python3; ' +
+        'elif command -v pkg >/dev/null 2>&1; then pkg install -y python || pkg install python; ' +
+        'elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y python3; ' +
+        'else echo "No pkg/apk/apt-get found"; exit 1; fi';
 
-    const install = await tasks.execute(installCmd, '', (data) => outputChannel.append(data), false).result;
+    const install = await tasks.execute(installCmd, '/', (data) => outputChannel.append(data), false, backend).result;
     if (!install || install.exitCode !== 0) return false;
 
-    const recheck = await tasks.execute(`${py} --version`, '', () => {}, false).result;
+    const recheck = await tasks.execute(checkCmd, '/', () => {}, false, backend).result;
     return !!(recheck && recheck.exitCode === 0);
 }

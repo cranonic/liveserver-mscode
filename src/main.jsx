@@ -1,23 +1,43 @@
 // src/main.jsx
-import { window, commands, menus, tasks, workspace } from '@mscode/api';
+import mscode, { window, commands, menus, workspace } from '@mscode/api';
 import { serverState, triggerHotReload } from './utils/store.js';
 import { readAllSettings, matchesAnyGlob, getLocalIp, openExternalBrowser } from './utils/helpers.js';
-import { buildServerScript, writeAndRunServerScript, ensurePython } from './server/pythonEngine.js';
+import {
+    buildServerScript,
+    buildLiteServerCommand,
+    writeAndRunServerScript,
+    stopLiveServerByPid,
+    ensurePython,
+} from './server/pythonEngine.js';
 import { BrowserPreviewTab } from './components/PreviewTab.jsx';
 
-// const TAB_TYPE = 'mono-live-server.preview';
+const PREVIEW_TAB_ID = 'mono-live-preview-global-tab';
+
+function getActiveBackend() {
+    return mscode?.terminalSwitch?.getDefaultBackend?.() ?? 'proot';
+}
+
+function getActiveTab() {
+    return window.activeTab ?? window.tabs?.activeTab;
+}
 
 export function activate(context) {
     console.log('[mono-live-server] Activating...');
     const TAB_TYPE = `${context.extensionId}.preview`;
 
     serverState.outputChannel = window.createOutputChannel('Live Server');
-    serverState.outputChannel.onDidKill(() => commands.executeCommand('live-server.stop'));
+    serverState.outputChannel.onDidKill?.(() => commands.executeCommand('live-server.stop'));
 
-    const previewTabRegistration = window.tabs.registerCustomTab(TAB_TYPE, BrowserPreviewTab);
+    const registerCustomTabFn = window.registerCustomTab ?? window.tabs?.registerCustomTab;
+    const previewTabRegistration = registerCustomTabFn(TAB_TYPE, BrowserPreviewTab);
 
     serverState.statusBarController = window.statusBar.registerItem({
-        id: 'live-server-status', alignment: 'right', priority: 100, label: 'Go Live', icon: 'broadcast', hidden: true,
+        id: 'live-server-status',
+        alignment: 'right',
+        priority: 100,
+        label: 'Go Live',
+        icon: 'broadcast',
+        hidden: true,
         onClick: () => commands.executeCommand(serverState.isRunning ? 'live-server.stop' : 'live-server.start'),
     });
 
@@ -25,17 +45,25 @@ export function activate(context) {
 
     const updateStatusBar = () => {
         const settings = readAllSettings();
-        if (!settings.enable || !settings.showStatusBarItem) { 
-            serverState.statusBarController.update({ hidden: true }); 
-            return; 
+        if (!settings.enable || !settings.showStatusBarItem) {
+            serverState.statusBarController.update({ hidden: true });
+            return;
         }
-        const activeTab = window.tabs.activeTab;
+        const activeTab = getActiveTab();
         const isHtmlFile = activeTab?.filePath?.toLowerCase().match(/\.(html|htm)$/);
 
         if (serverState.isRunning) {
-            serverState.statusBarController.update({ label: `Port: ${serverState.port}`, icon: 'stop-circle', hidden: false });
+            serverState.statusBarController.update({
+                label: `Port: ${serverState.port}`,
+                icon: 'stop-circle',
+                hidden: false,
+            });
         } else if (isHtmlFile) {
-            serverState.statusBarController.update({ label: 'Go Live', icon: 'broadcast', hidden: false });
+            serverState.statusBarController.update({
+                label: 'Go Live',
+                icon: 'broadcast',
+                hidden: false,
+            });
         } else {
             serverState.statusBarController.update({ hidden: true });
         }
@@ -45,14 +73,26 @@ export function activate(context) {
         context.subscriptions.push(
             workspace.onDidChangeConfiguration(() => {
                 updateStatusBar();
-            })
+            }),
         );
     }
 
-    if (window.tabs.onDidChangeActiveTab) {
-        context.subscriptions.push(window.tabs.onDidChangeActiveTab(updateStatusBar));
+    const onDidChangeActiveTabFn = window.onDidChangeActiveTab ?? window.tabs?.onDidChangeActiveTab;
+    if (onDidChangeActiveTabFn) {
+        context.subscriptions.push(onDidChangeActiveTabFn(updateStatusBar));
     }
-    
+
+    const onDidCloseTabFn = window.onDidCloseTab ?? window.tabs?.onDidCloseTab;
+    if (onDidCloseTabFn) {
+        context.subscriptions.push(
+            onDidCloseTabFn((tabId) => {
+                if (tabId === PREVIEW_TAB_ID && serverState.isRunning && !readAllSettings().keepAliveOnTabClose) {
+                    void commands.executeCommand('live-server.stop');
+                }
+            }),
+        );
+    }
+
     updateStatusBar();
     setTimeout(updateStatusBar, 1500);
 
@@ -67,12 +107,15 @@ export function activate(context) {
                 if (savedPath && settings.watchExtensions.length && !settings.watchExtensions.includes(ext)) return;
                 const mode = !settings.fullReload && ext === 'css' ? 'css' : 'full';
                 setTimeout(() => triggerHotReload(mode), settings.reloadDelay);
-            })
+            }),
         );
     }
 
     const playMenuDisposer = menus.registerItem('editor/title', {
-        id: 'live-server-play-btn', label: 'Live Preview', icon: 'play', order: -1000,
+        id: 'live-server-play-btn',
+        label: 'Live Preview',
+        icon: 'play',
+        order: -1000,
         when: "editorLangId == 'html' || editorLangId == 'htm'",
         onClick: () => commands.executeCommand('live-server.preview'),
     });
@@ -80,19 +123,22 @@ export function activate(context) {
 
     const startCmd = commands.registerCommand('live-server.start', async () => {
         if (serverState.isRunning) return;
-        
+
         const settings = readAllSettings();
         if (!settings.enable) return;
 
         serverState.port = settings.port === 0 ? Math.floor(1024 + Math.random() * 40000) : settings.port;
         serverState.host = settings.host || '127.0.0.1';
+        const backend = getActiveBackend();
 
         let cwd = workspace.workspacePath || '';
         if (settings.root) {
             cwd = `${cwd}/${settings.root}`.replace(/\/+/g, '/');
-        } else if (!cwd && window.tabs.activeTab?.filePath) {
-            cwd = window.tabs.activeTab.filePath.substring(0, window.tabs.activeTab.filePath.lastIndexOf('/'));
+        } else if (!cwd && getActiveTab()?.filePath) {
+            const fp = getActiveTab().filePath;
+            cwd = fp.substring(0, fp.lastIndexOf('/'));
         }
+        if (!cwd) cwd = '/';
 
         try {
             if (!serverState.isRestarting) {
@@ -101,21 +147,15 @@ export function activate(context) {
             serverState.isRestarting = false;
             serverState.isStopping = false;
 
-            // Python: works on native (pkg) and proot Alpine (apk)
-            const pyOk = await ensurePython(settings.pythonPath, serverState.outputChannel);
+            const pyOk = await ensurePython(settings.pythonPath, serverState.outputChannel, backend);
             if (!pyOk) {
                 serverState.outputChannel.show();
-                serverState.outputChannel.appendLine('[ERROR] Python is not available (pkg install python / apk add python3).');
+                serverState.outputChannel.appendLine('[ERROR] Python is not available (apk add python3 / pkg install python).');
                 window.showErrorMessage('Live Server needs Python. Install failed — see Output panel.');
                 return;
             }
 
-            serverState.outputChannel.onDidKill(() => commands.executeCommand('live-server.stop'));
-
-            try {
-                await tasks.execute(`pkill -f "server-${serverState.port}.py" 2>/dev/null; pkill -f "python3 -m http.server" 2>/dev/null; true`, '', () => {}, false).result;
-                await new Promise(resolve => setTimeout(resolve, 400));
-            } catch { /* ignore */ }
+            await stopLiveServerByPid(serverState.port, backend);
 
             const onExit = ({ exitCode }) => {
                 serverState.isRunning = false;
@@ -133,19 +173,34 @@ export function activate(context) {
                     if (settings.autoRestartOnCrash && uptime > 4000) {
                         serverState.outputChannel.appendLine(`\n[mono-live-server] Crashed (code ${exitCode}), restarting...\n`);
                         serverState.isRestarting = true;
-                        commands.executeCommand('live-server.start');
+                        void commands.executeCommand('live-server.start');
                     } else {
                         serverState.outputChannel.show();
                         serverState.outputChannel.appendLine(`\n[ERROR] Server crashed instantly (Code: ${exitCode}).`);
                         serverState.outputChannel.appendLine(`[INFO] Auto-restart aborted to prevent infinite loop.`);
-                        window.showErrorMessage(`Live Server failed to start! Check Output panel.`);
+                        window.showErrorMessage('Live Server failed to start! Check Output panel.');
                     }
                 }
             };
 
+            let resolveReady;
+            const readyPromise = new Promise((res) => {
+                resolveReady = res;
+                setTimeout(res, 2200);
+            });
+
             if (settings.liteServerMode) {
-                const cmd = `cd "${cwd}" && ${settings.pythonPath} -m http.server ${serverState.port} --bind ${serverState.host}`;
-                serverState.task = tasks.execute(cmd, '', (data) => serverState.outputChannel.append(data), false);
+                const cmd = buildLiteServerCommand(cwd, serverState.host, serverState.port, settings.pythonPath);
+                serverState.task = mscode.tasks.execute(
+                    cmd,
+                    cwd,
+                    (data) => {
+                        serverState.outputChannel.append(data);
+                        if (String(data).includes('Serving HTTP')) resolveReady();
+                    },
+                    false,
+                    backend,
+                );
             } else {
                 const script = buildServerScript({
                     host: serverState.host,
@@ -162,6 +217,8 @@ export function activate(context) {
                     script,
                     serverState.outputChannel,
                     settings.pythonPath,
+                    backend,
+                    resolveReady,
                 );
             }
 
@@ -169,14 +226,18 @@ export function activate(context) {
             serverState.isRunning = true;
             updateStatusBar();
             serverState.previewBaseUrl = serverState.host;
-            
+
             if (settings.useLocalIp) {
-                const lan = await getLocalIp();
+                const lan = await getLocalIp(backend);
                 if (lan) serverState.previewBaseUrl = lan;
             }
 
-            if (!settings.donotShowInfoMsg) window.showInformationMessage(`Live Server running on port ${serverState.port}`);
-            serverState.task.result.then(onExit);
+            void serverState.task.result.then(onExit);
+            await readyPromise;
+
+            if (!settings.donotShowInfoMsg && serverState.isRunning) {
+                window.showInformationMessage(`Live Server running on port ${serverState.port}`);
+            }
         } catch (err) {
             console.error('[Live Server] Error:', err);
         }
@@ -184,16 +245,25 @@ export function activate(context) {
 
     const stopCmd = commands.registerCommand('live-server.stop', async () => {
         const settings = readAllSettings();
-        
+        if (settings.confirmBeforeStop && serverState.isRunning && typeof window.showModalDialog === 'function') {
+            const choice = await window.showModalDialog({
+                title: 'Stop Live Server',
+                message: `Stop Live Server on port ${serverState.port}?`,
+                iconName: 'stop-circle',
+                buttons: ['Stop', 'Cancel'],
+            });
+            if (choice !== 'Stop') return;
+        }
+
         serverState.isStopping = true;
+        const backend = getActiveBackend();
 
         if (serverState.task) {
             if (serverState.task.terminate) serverState.task.terminate();
             serverState.task = null;
         }
-        
-        tasks.execute(`pkill -f "server-${serverState.port}.py"`, '', () => {}, false);
-        tasks.execute('pkill -f "python3 -m http.server"', '', () => {}, false);
+
+        await stopLiveServerByPid(serverState.port, backend);
 
         serverState.isRunning = false;
         updateStatusBar();
@@ -201,11 +271,12 @@ export function activate(context) {
     });
 
     const previewCmd = commands.registerCommand('live-server.preview', async () => {
-        const activeTab = window.tabs.activeTab;
+        const activeTab = getActiveTab();
         if (!activeTab || !activeTab.filePath) return;
 
         const settings = readAllSettings();
         if (!serverState.isRunning) await commands.executeCommand('live-server.start');
+        if (!serverState.isRunning) return;
 
         let targetFile = settings.defaultPage;
         if (!targetFile) {
@@ -230,30 +301,32 @@ export function activate(context) {
 
         serverState.previewUrl = previewUrl;
 
-        setTimeout(() => {
-            if (settings.previewTarget === 'internal-tab' || settings.previewTarget === 'both') {
-                window.tabs.openTab({
-                    id: 'mono-live-preview-global-tab', // Static ID ensures only ONE tab exists!
-                    title: `Preview: ${targetFile.split('/').pop()}`, 
-                    type: TAB_TYPE, 
-                    icon: 'browser',
-                    props: {
-                        url: previewUrl, port: serverState.port, showAddressBar: settings.showAddressBar, showToolbar: settings.showToolbar,
-                        consoleForwarding: settings.consoleForwarding,
-                    },
-                });
+        if (settings.previewTarget === 'internal-tab' || settings.previewTarget === 'both') {
+            const openTabFn = window.openTab ?? window.tabs?.openTab;
+            openTabFn({
+                id: PREVIEW_TAB_ID,
+                title: `Preview: ${targetFile.split('/').pop()}`,
+                type: TAB_TYPE,
+                icon: 'browser',
+                props: {
+                    url: previewUrl,
+                    port: serverState.port,
+                    showAddressBar: settings.showAddressBar,
+                    showToolbar: settings.showToolbar,
+                    consoleForwarding: settings.consoleForwarding,
+                },
+            });
 
-                try {
-                    globalThis.dispatchEvent(new CustomEvent('live-server-navigate', {
-                        detail: { url: previewUrl, port: serverState.port }
-                    }));
-                } catch (e) {}
-            }
-            
-            if (!settings.noBrowser && (settings.previewTarget === 'external-browser' || settings.previewTarget === 'both')) {
-                openExternalBrowser(previewUrl, settings);
-            }
-        }, 400);
+            try {
+                globalThis.dispatchEvent(new CustomEvent('live-server-navigate', {
+                    detail: { url: previewUrl, port: serverState.port },
+                }));
+            } catch {}
+        }
+
+        if (!settings.noBrowser && (settings.previewTarget === 'external-browser' || settings.previewTarget === 'both')) {
+            openExternalBrowser(previewUrl, settings);
+        }
     });
 
     context.subscriptions.push(startCmd, stopCmd, previewCmd);
@@ -264,6 +337,5 @@ export function deactivate() {
         serverState.task.terminate();
         serverState.task = null;
     }
-    tasks.execute(`pkill -f "server-${serverState.port}.py"`, '', () => {}, false);
-    tasks.execute('pkill -f "python3 -m http.server"', '', () => {}, false);
+    void stopLiveServerByPid(serverState.port, getActiveBackend());
 }

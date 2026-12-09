@@ -18,9 +18,15 @@ const getDeviceDimensions = (device) => {
     return { width: '100%', height: '100%' };
 };
 
-export const BrowserPreviewTab = ({
-  url = '', port = 3000, showAddressBar = true, showToolbar = true, consoleForwarding = true,
-}) => {
+export const BrowserPreviewTab = (rawProps) => {
+  const merged = { ...(rawProps?.tab?.props || {}), ...(rawProps || {}) };
+  const {
+    url = '',
+    port = 3000,
+    showAddressBar = true,
+    showToolbar = true,
+    consoleForwarding = true,
+  } = merged;
   const scrollerRef = useRef(null);
   const zoomTargetRef = useRef(null);
   const iframeRef = useRef(null);
@@ -191,7 +197,7 @@ export const BrowserPreviewTab = ({
             <Divider />
             <IconBtn label="Restart server" onClick={async () => { await commands.executeCommand('live-server.stop'); await commands.executeCommand('live-server.start'); setCacheBuster(Date.now()); }}><IconRestart /></IconBtn>
             <IconBtn style={{ borderRadius: '1px' }} label={running ? 'Stop server' : 'Start server'} active={running} onClick={() => commands.executeCommand(running ? 'live-server.stop' : 'live-server.start')}>{running ? <IconStop /> : <IconPlay />}</IconBtn>
-            <IconBtn label="Open in external browser" onClick={() => { if(typeof globalThis.openExternal === 'function') globalThis.openExternal(currentUrl); else globalThis.open(currentUrl, '_blank', 'noopener'); }}><IconExternal /></IconBtn>
+            <IconBtn label="Open in external browser" onClick={() => { if (typeof globalThis.openExternal === 'function') globalThis.openExternal(currentUrl); else if (window.browser?.open) void window.browser.open({ url: currentUrl, title: 'Live Preview', id: 'live-server-browser', reuse: 'sameOrigin' }); else globalThis.open(currentUrl, '_blank', 'noopener'); }}><IconExternal /></IconBtn>
             
             <Divider />
             

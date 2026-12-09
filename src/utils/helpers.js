@@ -1,5 +1,5 @@
 // src/utils/helpers.js
-import { workspace, tasks } from '@mscode/api';
+import { workspace, tasks, window } from '@mscode/api';
 
 export function globToRegExp(glob) {
     let re = '';
@@ -35,11 +35,11 @@ export function jsonToPyLiteral(value) {
     return 'None';
 }
 
-export async function getLocalIp() {
+export async function getLocalIp(backend = 'proot') {
     try {
-        const cmd = `python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()"`;
+        const cmd = `(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()" 2>/dev/null || python -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()")`;
         let out = '';
-        const t = tasks.execute(cmd, '', (data) => { out += data; }, false);
+        const t = tasks.execute(cmd, '/', (data) => { out += data; }, false, backend);
         await t.result;
         const ip = out.trim().split('\n').pop();
         return ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
@@ -99,9 +99,11 @@ const BROWSER_LAUNCH_CMD = {
 export function openExternalBrowser(url, settings) {
     const cmdLine = settings.advanceCustomBrowserCmdLine || BROWSER_LAUNCH_CMD[settings.customBrowser];
     if (cmdLine) {
-        tasks.execute(`${cmdLine} "${url}"`, '', () => {}, false);
+        tasks.execute(`${cmdLine} "${url}"`, '/', () => {}, false);
     } else if (typeof globalThis.openExternal === 'function') {
         globalThis.openExternal(url);
+    } else if (window.browser?.open) {
+        void window.browser.open({ url, title: 'Live Preview', id: 'live-server-browser', reuse: 'sameOrigin' });
     } else {
         globalThis.open(url, '_blank', 'noopener,noreferrer');
     }
