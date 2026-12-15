@@ -1,8 +1,8 @@
 {
-  "id": "mono-live-server",
+  "id": "liveserver",
   "name": "Live Server",
-  "version": "1.0.2",
-  "description": "Launch a local development server via the integrated terminal.",
+  "version": "1.0.0",
+  "description": "Starts a local development server via the integrated terminal.",
   "source": "src/main.jsx",
   "main": "dist/main.js",
   "icon": "assets/icon.png",

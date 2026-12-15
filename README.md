@@ -1,20 +1,9 @@
-<div align="center">
-  <img src="https://i.postimg.cc/KjQ151df/b63c44fd-0457-4696-99e9-dbfdf70d77de-logo-20260301.png" alt="Mono Live Server Logo" width="120" height="120">
-  
-  <h1>Mono Live Server</h1>
-  
-  <p>Launch a local development server with live reload feature for static & dynamic pages directly inside Mono Studio.</p>
-</div>
-
-<br>
-
 ![Mono Live Server Cover](https://i.postimg.cc/D0zvnBN3/images-(8).jpg)
 
 ## Overview
 
 Mono Live Server is a powerful extension for Mono Studio, designed to bring a seamless web development experience to your IDE. It spins up a local web server with automatic live reloading, instantly reflecting your code changes in a highly customizable built-in preview tab or your external browser. 
 
-Inspired by the widely popular VS Code Live Server by Ritwick Dey, this extension has been heavily optimized for Mono Studio with touch-first controls, responsive device emulation, and deep IDE integration.
 
 ## Key Features
 
@@ -84,7 +73,8 @@ Mono Live Server is actively maintained by **Sourav Chand**. If you encounter bu
 *   **GitHub Repository:** [Sou6900/mono-live-server](https://github.com/Sou6900/mono-live-server)
 *   **GitHub Profile:** [Sou6900](https://github.com/Sou6900)
 *   **YouTube:** [@devsou](https://www.youtube.com/@devsou)
-*   **Telegram:** [sourav0chand](https://t.me/sourav0chand)
+*   **Telegram (Mono Studio):** [monostudio](https://t.me/monostudio_in)
+*   **Telegram (Dev):** [sourav0chand](https://t.me/sourav0chand)
 
 ---
 
