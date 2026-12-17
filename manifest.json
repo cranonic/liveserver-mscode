@@ -1,7 +1,7 @@
 {
   "id": "liveserver",
   "name": "Live Server",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Starts a local development server via the integrated terminal.",
   "source": "src/main.jsx",
   "main": "dist/main.js",

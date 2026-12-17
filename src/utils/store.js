@@ -1,8 +1,9 @@
 // src/utils/store.js
-
 export const serverState = {
     task: null,
     isRunning: false,
+    attachedExternal: false,
+    startPromise: null,
     isRestarting: false,
     isStopping: false,
     startTime: 0,

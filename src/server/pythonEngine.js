@@ -1,5 +1,5 @@
 // src/server/pythonEngine.js
-import { tasks } from '@mscode/api';
+import { tasks, window } from '@mscode/api';
 import { jsonToPyLiteral } from '../utils/helpers.js';
 
 const PYTHON_SERVER_TEMPLATE = `import http.server
@@ -192,8 +192,15 @@ class MonoLiveServerHandler(http.server.SimpleHTTPRequestHandler):
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
+    allow_reuse_address = True
 
-httpd = ThreadingHTTPServer((HOST, PORT), MonoLiveServerHandler)
+try:
+    httpd = ThreadingHTTPServer((HOST, PORT), MonoLiveServerHandler)
+except OSError as e:
+    if getattr(e, "errno", None) in (98, 48, 10048) or "Address already in use" in str(e):
+        print("[mono-live-server] PORT_IN_USE %s:%s" % (HOST, PORT), flush=True)
+        sys.exit(98)
+    raise
 
 if HTTPS_ENABLED:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -251,15 +258,93 @@ function shellResolveScriptDir() {
  * @param {{ append: (s: string) => void }} outputChannel
  * @param {string} [pythonPath='python3']
  */
+function stripAnsi(input) {
+    const esc = String.fromCharCode(27);
+    const bel = String.fromCharCode(7);
+    const ansiRe = new RegExp(`${esc}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+    const oscRe = new RegExp(`${esc}\\][^${bel}]*${bel}`, 'g');
+    return String(input || '')
+        .replace(ansiRe, '')
+        .replace(oscRe, '')
+        .replace(/\r/g, '');
+}
+
+function appendTail(prev, chunk, maxChars = 3600) {
+    const cleaned = stripAnsi(chunk);
+    if (!cleaned) return prev;
+    const next = prev + cleaned;
+    return next.length > maxChars ? next.slice(next.length - maxChars) : next;
+}
+
+const readyPythonKeys = new Set();
+const ongoingPythonInstalls = new Map();
+
+/**
+ * Safe read-only binary existence check (uses only `command -v` and `[ -x ]`, zero prompts).
+ */
+function shellFindPythonBinary(pythonPath = 'python3') {
+    const py = (pythonPath && String(pythonPath).trim()) || 'python3';
+    const safePy = py.replace(/'/g, "'\\''");
+    return (
+        `PY_BIN=""; ` +
+        `for _p in '${safePy}' python3 python /usr/bin/python3 /usr/bin/python /usr/local/bin/python3 "$PREFIX/bin/python3" "$PREFIX/bin/python"; do ` +
+        `  [ -n "$_p" ] || continue; ` +
+        `  if command -v "$_p" >/dev/null 2>&1; then PY_BIN="$(command -v "$_p")"; break; ` +
+        `  elif [ -x "$_p" ]; then PY_BIN="$_p"; break; ` +
+        `  elif [ -f "$_p" ] && command -v elf >/dev/null 2>&1; then PY_BIN="$_p"; break; fi; ` +
+        `done`
+    );
+}
+
 function shellResolvePython(pythonPath = 'python3') {
     const py = (pythonPath && String(pythonPath).trim()) || 'python3';
     const safePy = py.replace(/'/g, "'\\''");
     return (
         `PY_BIN=""; ` +
-        `for _p in '${safePy}' python3 python /usr/bin/python3 /usr/bin/python; do ` +
-        `  if command -v "$_p" >/dev/null 2>&1; then PY_BIN="$(command -v "$_p")"; break; ` +
-        `  elif [ -x "$_p" ]; then PY_BIN="$_p"; break; fi; ` +
+        `for _p in '${safePy}' python3 python /usr/bin/python3 /usr/bin/python /usr/local/bin/python3 "$PREFIX/bin/python3" "$PREFIX/bin/python"; do ` +
+        `  [ -n "$_p" ] || continue; ` +
+        `  if command -v "$_p" >/dev/null 2>&1 && "$_p" --version >/dev/null 2>&1; then PY_BIN="$(command -v "$_p")"; break; ` +
+        `  elif [ -x "$_p" ] && "$_p" --version >/dev/null 2>&1; then PY_BIN="$_p"; break; ` +
+        `  elif [ -f "$_p" ] && type elf >/dev/null 2>&1 && elf "$_p" --version >/dev/null 2>&1; then PY_BIN="$_p"; break; fi; ` +
         `done`
+    );
+}
+
+function shellStopStalePid(port) {
+    return (
+        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
+        `if [ -f "$PID_FILE" ]; then ` +
+        `  OLD_PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null)"; ` +
+        `  if [ -n "$OLD_PID" ] && [ "$OLD_PID" -gt 1 ] && [ "$OLD_PID" -ne "$$" ]; then ` +
+        `    kill "$OLD_PID" 2>/dev/null || true; ` +
+        `    i=0; while [ "$i" -lt 8 ] && kill -0 "$OLD_PID" 2>/dev/null; do sleep 0.12; i=$((i + 1)); done; ` +
+        `    kill -9 "$OLD_PID" 2>/dev/null || true; ` +
+        `  fi; ` +
+        `  : > "$PID_FILE" 2>/dev/null || true; ` +
+        `fi`
+    );
+}
+
+function buildPythonCheckCommand(pythonPath = 'python3') {
+    return `${shellFindPythonBinary(pythonPath)}; test -n "$PY_BIN"`;
+}
+
+function buildPythonInstallCommand(backend = 'proot') {
+    if (backend === 'native') {
+        return (
+            'if command -v pkg >/dev/null 2>&1; then pkg install python; ' +
+            'elif command -v apk >/dev/null 2>&1; then mkdir -p /tmp /etc 2>/dev/null || true; [ -s /etc/resolv.conf ] || printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf 2>/dev/null || true; (apk update && apk add --no-cache python3) || apk add --no-cache --update-cache python3; ' +
+            'elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y python3; ' +
+            'else echo "[System] No pkg/apk/apt-get package manager found." >&2; exit 1; fi'
+        );
+    }
+    return (
+        'mkdir -p /tmp /etc 2>/dev/null || true; ' +
+        '[ -s /etc/resolv.conf ] || printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > /etc/resolv.conf 2>/dev/null || true; ' +
+        'if command -v apk >/dev/null 2>&1; then (apk update && apk add --no-cache python3) || apk add --no-cache --update-cache python3; ' +
+        'elif command -v pkg >/dev/null 2>&1; then pkg install python; ' +
+        'elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y python3; ' +
+        'else echo "[System] No apk/pkg/apt-get package manager found." >&2; exit 1; fi'
     );
 }
 
@@ -287,10 +372,10 @@ export async function writeAndRunServerScript(
 
     const cmd =
         `${shellResolveScriptDir()}; ` +
+        `${shellStopStalePid(port)}; ` +
         `${shellResolvePython(pythonPath)}; ` +
         `if [ -z "$PY_BIN" ]; then echo "[mono-live-server] ERROR: Python not found" >&2; exit 127; fi; ` +
         `SCRIPT_PATH="$SCRIPT_DIR/server-${port}.py"; ` +
-        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
         `echo "[mono-live-server] script → $SCRIPT_PATH"; ` +
         `"$PY_BIN" -c "import base64; open('$SCRIPT_PATH','wb').write(base64.b64decode('${b64}'))" || { ` +
         `  echo "[mono-live-server] ERROR: failed to write server script" >&2; exit 2; }; ` +
@@ -302,7 +387,6 @@ export async function writeAndRunServerScript(
     let readyNotified = false;
     return tasks.execute(
         cmd,
-        cwd || '/',
         (data) => {
             outputChannel.append(data);
             if (!readyNotified && typeof onReady === 'function' && String(data).includes('[mono-live-server] Serving on')) {
@@ -310,8 +394,12 @@ export async function writeAndRunServerScript(
                 onReady();
             }
         },
-        false,
-        backend,
+        {
+            cwd: cwd || '/',
+            execType: backend,
+            reason: `Start Live Server HTTP server on port ${port}`,
+            groupKey: 'liveserver.server',
+        },
     );
 }
 
@@ -319,52 +407,254 @@ export function buildLiteServerCommand(cwd, host, port, pythonPath = 'python3') 
     const safeCwd = String(cwd || '.').replace(/'/g, "'\\''");
     return (
         `${shellResolveScriptDir()}; ` +
+        `${shellStopStalePid(port)}; ` +
         `${shellResolvePython(pythonPath)}; ` +
         `if [ -z "$PY_BIN" ]; then echo "[mono-live-server] ERROR: Python not found" >&2; exit 127; fi; ` +
-        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
         `cd '${safeCwd}' || { echo "[mono-live-server] ERROR: cannot cd to '${safeCwd}'" >&2; exit 2; }; ` +
         `echo $$ > "$PID_FILE"; ` +
         `exec "$PY_BIN" -m http.server ${port} --bind ${host}`
     );
 }
 
-export async function stopLiveServerByPid(port, backend = 'proot') {
+export async function stopLiveServerByPid(port, backend = 'proot', pythonPath = 'python3') {
+    const procKillPy =
+        `import os, signal; ` +
+        `me = os.getpid(); ` +
+        `target_a = f'.mono-live-server/server-${port}.py'; ` +
+        `target_b = f'http.server ${port}'; ` +
+        `for p in os.listdir('/proc'):\n` +
+        `  if not p.isdigit() or int(p) == me: continue\n` +
+        `  try:\n` +
+        `    raw = open(f'/proc/{p}/cmdline','rb').read().replace(b'\\x00', b' ').decode('utf-8','ignore')\n` +
+        `    if target_a in raw or target_b in raw:\n` +
+        `      os.kill(int(p), signal.SIGTERM)\n` +
+        `  except Exception: pass`;
+    const pyB64 = globalThis.btoa(procKillPy);
+
     const cmd =
         `${shellResolveScriptDir()}; ` +
-        `PID_FILE="$SCRIPT_DIR/server-${port}.pid"; ` +
-        `if [ -f "$PID_FILE" ]; then ` +
-        `  PID="$(tr -dc '0-9' < "$PID_FILE" 2>/dev/null)"; ` +
-        `  if [ -n "$PID" ] && [ "$PID" -gt 1 ] && [ "$PID" -ne "$$" ]; then ` +
-        `    kill "$PID" 2>/dev/null || true; ` +
-        `    i=0; while [ "$i" -lt 8 ] && kill -0 "$PID" 2>/dev/null; do sleep 0.15; i=$((i + 1)); done; ` +
-        `    kill -9 "$PID" 2>/dev/null || true; ` +
-        `  fi; ` +
-        `  rm -f "$PID_FILE"; ` +
-        `fi`;
+        `${shellStopStalePid(port)}; ` +
+        `${shellFindPythonBinary(pythonPath)}; ` +
+        `if [ -n "$PY_BIN" ]; then "$PY_BIN" -c "import base64; exec(base64.b64decode('${pyB64}').decode())" 2>/dev/null || true; fi`;
     try {
-        await tasks.execute(cmd, '/', () => {}, false, backend).result;
+        await tasks.execute(cmd, () => {}, {
+            cwd: '/',
+            execType: backend,
+            reason: `Stop Live Server process listening on port ${port}`,
+            groupKey: 'liveserver.server',
+        }).result;
     } catch { /* ignore */ }
 }
 
 /**
- * Install python if missing — works for both pkg (native) and apk (proot Alpine).
+ * Find an available TCP port starting from `startPort` using Python's socket module.
+ * Falls back cleanly to a high ephemeral port if scanning fails.
  */
-export async function ensurePython(pythonPath, outputChannel, backend = 'proot') {
-    const checkCmd = `${shellResolvePython(pythonPath)}; test -n "$PY_BIN" && "$PY_BIN" --version`;
-    const check = await tasks.execute(checkCmd, '/', () => {}, false, backend).result;
-    if (check && check.exitCode === 0) return true;
+export async function findAvailablePort(host = '127.0.0.1', startPort = 3001, pythonPath = 'python3', backend = 'proot') {
+    const probePy =
+        `import socket; ` +
+        `h = '${String(host).replace(/'/g, '')}'; ` +
+        `p0 = ${Number(startPort) || 3001}; ` +
+        `found = 0\n` +
+        `for p in range(p0, p0 + 60):\n` +
+        `  s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n` +
+        `  try:\n` +
+        `    s.bind((h, p)); found = p; s.close(); break\n` +
+        `  except OSError:\n` +
+        `    try: s.close()\n` +
+        `    except Exception: pass\n` +
+        `if found == 0:\n` +
+        `  s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.bind((h, 0)); found = s.getsockname()[1]; s.close()\n` +
+        `print(found)`;
+    const pyB64 = globalThis.btoa(probePy);
+    let out = '';
+    try {
+        const res = await tasks.execute(
+            `${shellFindPythonBinary(pythonPath)}; if [ -n "$PY_BIN" ]; then "$PY_BIN" -c "import base64; exec(base64.b64decode('${pyB64}').decode())"; fi`,
+            (chunk) => { out += chunk; },
+            {
+                cwd: '/',
+                execType: backend,
+                reason: 'Find an available port for Live Server',
+                groupKey: 'liveserver.server',
+            },
+        ).result;
+        if (res && res.exitCode === 0) {
+            const parsed = Number(out.trim().split('\n').pop());
+            if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+                return parsed;
+            }
+        }
+    } catch { /* ignore */ }
+    return Math.floor(3100 + Math.random() * 2000);
+}
 
-    outputChannel.appendLine('[System] Python missing — trying package managers…');
+/**
+ * Ensure Python 3 is installed for the active terminal backend with a live progress-bar notification.
+ * Deduplicates concurrent setup requests and verifies Python works after installation.
+ * @returns {Promise<{ ok: boolean, cancelled?: boolean, handledNotification?: boolean, error?: string }>}
+ */
+export async function ensurePython(pythonPath, outputChannel, backend = 'proot', options = {}) {
+    const normalizedBackend = backend === 'native' ? 'native' : 'proot';
+    const readyKey = `${normalizedBackend}:${(pythonPath && String(pythonPath).trim()) || 'python3'}`;
 
-    const installCmd =
-        'if command -v apk >/dev/null 2>&1; then apk update >/dev/null 2>&1 || true; apk add --no-cache python3; ' +
-        'elif command -v pkg >/dev/null 2>&1; then pkg install -y python || pkg install python; ' +
-        'elif command -v apt-get >/dev/null 2>&1; then apt-get update && apt-get install -y python3; ' +
-        'else echo "No pkg/apk/apt-get found"; exit 1; fi';
+    if (readyPythonKeys.has(readyKey)) {
+        return { ok: true };
+    }
 
-    const install = await tasks.execute(installCmd, '/', (data) => outputChannel.append(data), false, backend).result;
-    if (!install || install.exitCode !== 0) return false;
+    if (ongoingPythonInstalls.has(readyKey)) {
+        return ongoingPythonInstalls.get(readyKey);
+    }
 
-    const recheck = await tasks.execute(checkCmd, '/', () => {}, false, backend).result;
-    return !!(recheck && recheck.exitCode === 0);
+    const installPromise = (async () => {
+        const checkCmd = buildPythonCheckCommand(pythonPath);
+        const check = await tasks.execute(checkCmd, () => {}, {
+            cwd: '/',
+            execType: normalizedBackend,
+            reason: 'Check if Python 3 is available for Live Server',
+            groupKey: 'liveserver.server',
+        }).result;
+        if (check && check.exitCode === 0) {
+            readyPythonKeys.add(readyKey);
+            return { ok: true };
+        }
+
+        const backendLabel = normalizedBackend === 'native' ? 'Android (Native)' : 'Linux (Alpine)';
+        const installCmd = buildPythonInstallCommand(normalizedBackend);
+
+        outputChannel?.appendLine?.(`[System] Python missing on ${backendLabel} — auto-installing…`);
+        outputChannel?.appendLine?.(`[Running] ${installCmd}\n`);
+
+        let logTail = `[Live Server] Python not found on ${backendLabel}. Installing Python 3…\n`;
+        let currentProgress = 6;
+        let lastReportAt = 0;
+
+        const withProgressFn = window?.notification?.withProgress || window?.withProgress;
+        const prog = typeof withProgressFn === 'function'
+            ? withProgressFn(
+                'Installing Python 3…',
+                normalizedBackend === 'native'
+                    ? 'Preparing Android (Native) & downloading Python…'
+                    : 'Preparing Linux (Alpine) & downloading Python 3…',
+                { progress: currentProgress, fullMessage: logTail },
+            )
+            : null;
+
+        const reportChunk = (chunk, force = false) => {
+            logTail = appendTail(logTail, chunk);
+            const apkMatch = /\((\d+)\s*\/\s*(\d+)\)/.exec(chunk);
+            if (apkMatch) {
+                const cur = Number(apkMatch[1]);
+                const total = Math.max(1, Number(apkMatch[2]));
+                currentProgress = Math.max(
+                    currentProgress,
+                    Math.min(92, 10 + Math.round((cur / total) * 82)),
+                );
+            } else if (/fetching index|updating|fetch http/i.test(chunk)) {
+                currentProgress = Math.max(currentProgress, 20);
+            } else if (/resolving/i.test(chunk)) {
+                currentProgress = Math.max(currentProgress, 34);
+            } else if (/downloading/i.test(chunk)) {
+                currentProgress = Math.max(currentProgress, 54);
+            } else if (/extracting|unpacking|merging|installing python/i.test(chunk)) {
+                currentProgress = Math.max(currentProgress, 76);
+            } else if (/setting up|✓ .* installed|ok:/i.test(chunk)) {
+                currentProgress = Math.max(currentProgress, 90);
+            } else if (currentProgress < 86) {
+                currentProgress = Math.min(86, currentProgress + 2);
+            }
+
+            if (!prog) return;
+            const now = Date.now();
+            if (!force && now - lastReportAt < 160) return;
+            lastReportAt = now;
+            const lines = logTail.trim().split('\n');
+            const lastLine = (lines[lines.length - 1] || '').trim().slice(0, 72);
+            prog.report({
+                progress: currentProgress,
+                message: lastLine || 'Installing Python 3…',
+                fullMessage: logTail,
+            });
+        };
+
+        let cancelledByUser = false;
+        let installTask = null;
+
+        try {
+            installTask = tasks.execute(
+                installCmd,
+                (data) => {
+                    outputChannel?.append?.(data);
+                    reportChunk(data);
+                },
+                {
+                    cwd: '/',
+                    execType: normalizedBackend,
+                    reason: `Install Python 3 runtime on ${backendLabel} (required by Live Server)`,
+                    groupKey: 'liveserver.server',
+                },
+            );
+
+            outputChannel?.onDidKill?.(() => {
+                cancelledByUser = true;
+                try {
+                    installTask?.terminate?.();
+                    installTask?.kill?.();
+                } catch { /* ignore */ }
+                outputChannel?.appendLine?.('\n[Killed] Python installation cancelled by user.');
+            });
+
+            const installRes = await installTask.result;
+
+            if (cancelledByUser) {
+                const cancelMsg = 'Python installation cancelled by user.';
+                prog?.error?.(cancelMsg, logTail);
+                return { ok: false, cancelled: true, handledNotification: Boolean(prog), error: cancelMsg };
+            }
+
+            if (installRes && installRes.exitCode === 0) {
+                prog?.report?.({
+                    progress: 96,
+                    message: 'Verifying Python 3 installation…',
+                    fullMessage: logTail,
+                });
+                const recheck = await tasks.execute(checkCmd, () => {}, {
+                    cwd: '/',
+                    execType: normalizedBackend,
+                    reason: 'Verify Python 3 installation for Live Server',
+                    groupKey: 'liveserver.server',
+                }).result;
+                if (recheck && recheck.exitCode === 0) {
+                    readyPythonKeys.add(readyKey);
+                    outputChannel?.appendLine?.(`\n[Done] Python 3 ready on ${backendLabel}.`);
+                    prog?.done?.('Python 3 installed! Starting Live Server…', { fullMessage: logTail });
+                    return { ok: true };
+                }
+            }
+
+            const tailLines = logTail.trim().split('\n').filter(Boolean);
+            const lastDetail = (tailLines[tailLines.length - 1] || '').trim().slice(0, 120);
+            const failMsg = lastDetail
+                ? `Python 3 install failed: ${lastDetail}`
+                : `Python 3 install failed (exit ${installRes?.exitCode ?? 'unknown'}). Check More for logs.`;
+            outputChannel?.appendLine?.(`\n[Error] ${failMsg}`);
+            prog?.error?.(failMsg, logTail);
+            return { ok: false, handledNotification: Boolean(prog), error: failMsg };
+        } catch (err) {
+            const msg = err?.message || String(err);
+            logTail = appendTail(logTail, `\n[Error] ${msg}\n`);
+            outputChannel?.appendLine?.(`\n[Error] ${msg}`);
+            prog?.error?.(`Python 3 install failed: ${msg}`, logTail);
+            return { ok: false, handledNotification: Boolean(prog), error: msg };
+        } finally {
+            outputChannel?.clearKillHandler?.();
+            if (typeof options.onAfterInstall === 'function') {
+                options.onAfterInstall();
+            }
+            ongoingPythonInstalls.delete(readyKey);
+        }
+    })();
+
+    ongoingPythonInstalls.set(readyKey, installPromise);
+    return installPromise;
 }

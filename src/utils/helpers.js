@@ -39,7 +39,12 @@ export async function getLocalIp(backend = 'proot') {
     try {
         const cmd = `(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()" 2>/dev/null || python -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()")`;
         let out = '';
-        const t = tasks.execute(cmd, '/', (data) => { out += data; }, false, backend);
+        const t = tasks.execute(cmd, (data) => { out += data; }, {
+            cwd: '/',
+            execType: backend,
+            reason: 'Detect local LAN IP address for Live Server preview URL',
+            groupKey: 'liveserver.server',
+        });
         await t.result;
         const ip = out.trim().split('\n').pop();
         return ip && /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
@@ -99,7 +104,11 @@ const BROWSER_LAUNCH_CMD = {
 export function openExternalBrowser(url, settings) {
     const cmdLine = settings.advanceCustomBrowserCmdLine || BROWSER_LAUNCH_CMD[settings.customBrowser];
     if (cmdLine) {
-        tasks.execute(`${cmdLine} "${url}"`, '/', () => {}, false);
+        tasks.execute(`${cmdLine} "${url}"`, () => {}, {
+            cwd: '/',
+            reason: `Open Live Server preview URL in ${settings.customBrowser || 'custom browser'}`,
+            groupKey: 'liveserver.server',
+        });
     } else if (typeof globalThis.openExternal === 'function') {
         globalThis.openExternal(url);
     } else if (window.browser?.open) {
